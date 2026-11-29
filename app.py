@@ -353,6 +353,8 @@ import shadbala  # noqa: E402
 import lifeq  # noqa: E402
 import alerts as AL  # noqa: E402
 import wellbeing as WB  # noqa: E402
+import depth  # noqa: E402
+import prashna as PQ  # noqa: E402
 import varsha  # noqa: E402
 import lalkitab  # noqa: E402
 import karmic  # noqa: E402
@@ -440,7 +442,7 @@ today_iso0 = datetime.now(ZoneInfo(tz0)).date().isoformat()
 
 tabs = st.tabs(["Birth chart", "Dashas", "Yogas & Jaimini", "Transits & key dates", "Daily",
                 "Muhurta finder", "Compatibility", "Predictions", "Life questions", "Next 90 days",
-                "Life reading", "Past life", "About"])
+                "Ask a question", "Life reading", "Past life", "About"])
 
 # ---- Birth chart ------------------------------------------------------------
 with tabs[0]:
@@ -497,6 +499,29 @@ with tabs[0]:
         st.markdown(south_chart(ac.varga_chart(ch, vsel), retro, ac.VARGAS[vsel].replace(" (", "<br>(")),
                     unsafe_allow_html=True)
 
+    st.markdown("#### Your divisional charts")
+    st.caption("Each divisional chart zooms into one part of life. They show whether the promise of the "
+               "birth chart holds up in that area.")
+    _vr = depth.varga_readings(ch)
+    cards([(v_["area"].split(",")[0].split(" and ")[0], v_["verdict"], v_["name"], v_["tone"]) for v_ in _vr[:4]])
+    cards([(v_["area"].split(",")[0].split(" and ")[0], v_["verdict"], v_["name"], v_["tone"]) for v_ in _vr[4:]])
+    _vsel = st.selectbox("Read a divisional chart", range(len(_vr)), key="varga_read",
+                         format_func=lambda i: f"{_vr[i]['name']}: {_vr[i]['area']}")
+    _v = _vr[_vsel]
+    st.markdown(f"**{_v['name']} ({_v['area'].lower()}): {_v['verdict']}.** Rising sign of this chart: {_v['asc']}.")
+    c1_, c2_ = st.columns(2)
+    with c1_:
+        st.markdown("**Supports**")
+        for x_ in _v["good"] or ["Nothing special; results depend on the birth chart."]:
+            st.markdown(f"- {x_}")
+    with c2_:
+        st.markdown("**Weak points**")
+        for x_ in _v["bad"] or ["Nothing major."]:
+            st.markdown(f"- {x_}")
+    _vs = depth.varga_strength(ch)
+    st.markdown("**Planet strength across all divisional charts:** " + "; ".join(
+        f"{r_['planet']} {r_['word'].lower()} ({r_['good']} of {r_['of']} good)" + (", vargottama" if r_["vargottama"] else "")
+        for r_ in _vs) + ".")
     if tech("chart"):
         st.subheader("Planets")
         d9 = ac.varga_chart(ch, 9)
@@ -559,9 +584,38 @@ with tabs[0]:
 with tabs[1]:
     st.markdown("A **dasha** is a planetary period. Each period brings that planet's themes to the front of "
                 "your life: a strong, friendly planet gives an easier period, a weak one asks for more care.")
-    st.markdown("#### Your current period")
-    for x in secs.get("Your current period", []):
-        st.markdown(f"- {x}")
+    _cf = depth.confidence(ch, md_list, now_jd)
+    st.markdown("#### How sure is the reading right now?")
+    _ctone = "good" if "favourable" in _cf["lean"].lower() else "bad" if "testing" in _cf["lean"].lower() else "mixed"
+    cards([("Overall picture", _cf["lean"], f"{_cf['pos']} favourable · {_cf['neg']} testing · "
+            f"{_cf['n'] - _cf['pos'] - _cf['neg']} neutral", _ctone),
+           ("Confidence", _cf["level"], f"how clearly the {_cf['n']} methods point one way",
+            _ctone if _cf["level"] != "Low" else "mixed")])
+    st.markdown(_cf["msg"])
+    plain_list([(n_, r_, "good" if v_ > 0 else "bad" if v_ < 0 else "mixed") for n_, v_, r_ in _cf["signals"]])
+    _dd = depth.period_deep_dive(ch, md_list, now_jd)
+    if _dd:
+        st.markdown(f"#### Your current period in depth: {_dd['md'].lord} – {_dd['ad'].lord}")
+        st.progress(_dd["progress"], text=f"{fmt(_dd['ad'].start, tz0)} → {fmt(_dd['ad'].end, tz0)} "
+                                          f"({round(_dd['progress'] * 100)}% done)")
+        _pc = st.columns(len(_dd["profiles"]))
+        for col_, p_ in zip(_pc, _dd["profiles"]):
+            with col_:
+                st.markdown(f"{ICON[p_['tone']]} **{p_['role']}: {p_['planet']}**  \n"
+                            f"*{p_['nature'].capitalize()} for you, {p_['strength']}*")
+                st.markdown("\n".join(f"- {l_}" for l_ in p_["lines"]))
+        st.markdown(f"{ICON[_dd['pair'][1]]} **How the two periods work together:** {_dd['pair'][0]}")
+        st.markdown("**Life areas switched on now:** " + ", ".join(
+            f"{'🟠' if t_ == 'care' else '🟢'} {a_.lower()}" for _, a_, t_ in _dd["activated"]))
+        if _dd["rating"]:
+            st.markdown(f"**What to do:** {_dd['rating']['guidance']}")
+        st.markdown("**Phase by phase**")
+        for ph_ in _dd["phases"]:
+            st.markdown(f"{ICON[ph_['tone']]} {fmt(ph_['start'], tz0)} – {fmt(ph_['end'], tz0)} · "
+                        f"**{ph_['lord']}**: {ph_['text']}{' ← now' if ph_['now'] else ''}")
+        if _dd["next"]:
+            st.markdown(f"**Next:** {_dd['next']['event']} from {fmt(_dd['next']['start'], tz0)} "
+                        f"({_dd['next']['rating'].lower()}). {_dd['next']['guidance']}")
     st.markdown("#### Your life phases (next 15 years)")
     _dp = [r for r in life.dasha_periods(ch, md_list) if r["end"] > now_jd and r["start"] < now_jd + 365.25 * 15]
     _oi = {"Good": ("🟢", "good"), "Mixed": ("🟡", "mixed"), "Challenging": ("🔴", "needs care")}
@@ -1513,6 +1567,54 @@ with tabs[9]:
                    "Chhidra = the last short phase of a sub-period.")
 
 
+
+# ---- Ask a question (Prashna) -----------------------------------------------------------
+
+with tabs[10]:
+    st.subheader("Ask a question (Prashna)")
+    st.caption("Prashna is the traditional way to answer one specific question from a chart cast for the moment "
+               "it is asked. It works best for a sincere question, asked once, when you truly want to know. "
+               "It does not use the birth chart, so anyone can ask.")
+    c1, c2 = st.columns([2, 1])
+    q_key = c1.selectbox("Your question", list(PQ.QUESTIONS), key="pq_q",
+                         format_func=lambda k_: PQ.QUESTIONS[k_][0])
+    with c2:
+        qla, qlo, qtz = location_picker("pq", "Hyderabad, India", (17.385, 78.4867, "Asia/Kolkata"))
+    q_now = st.toggle("Use the current moment", value=True, key="pq_now")
+    if q_now:
+        q_dt = datetime.now(ZoneInfo(qtz)).replace(tzinfo=None, second=0, microsecond=0)
+    else:
+        cc1, cc2 = st.columns(2)
+        q_d = cc1.date_input("Date asked", value=date.today(), format="DD/MM/YYYY", key="pq_d")
+        q_t = cc2.time_input("Time asked", value=time(12, 0), key="pq_t")
+        q_dt = datetime.combine(q_d, q_t)
+    if st.button("Answer my question", type="primary", key="pq_go"):
+        st.session_state.pq_res = PQ.judge(q_key, q_dt, qtz, qla, qlo, "", ayan, node)
+    R = st.session_state.get("pq_res")
+    if R:
+        st.markdown(f"**{R['question']}** · asked {R['chart'].dt_local.strftime('%a %d %b %Y, %I:%M %p')}")
+        cards([("Answer", R["verdict"], f"score {R['score']}", R["tone"]),
+               ("Timing", R["timing"].split(":")[0].capitalize(), R["timing"].split(": ", 1)[-1], ""),
+               ("Rising sign now", R["asc"], f"you: {R['l1']} · matter: {R['lh']}", "")])
+        c1_, c2_ = st.columns(2)
+        with c1_:
+            st.markdown("**In favour**")
+            for x_ in R["pro"] or ["-"]:
+                st.markdown(f"- {x_}")
+        with c2_:
+            st.markdown("**Against**")
+            for x_ in R["con"] or ["Nothing major."]:
+                st.markdown(f"- {x_}")
+        boxes([("What to do", R["advice"], R["tone"])])
+        if tech("prashna"):
+            pc_ = R["chart"]
+            st.markdown(south_chart({p_: pc_.planets[p_]["sign"] for p_ in ac.PLANETS} | {"Asc": pc_.asc_sign},
+                                    {p_ for p_ in ac.PLANETS if pc_.planets[p_]["retro"]}, "Prashna chart"),
+                        unsafe_allow_html=True)
+            st.caption(f"Question house: {R['house']} · rising lord {R['l1']} · house lord {R['lh']} · "
+                       f"score ≥ 4 likely, 1 to 4 possible, below 1 unlikely.")
+
+
 import life  # noqa: E402
 
 
@@ -1571,7 +1673,7 @@ RATING_ICON = {"Good": "🟢 Good", "Mixed": "🟡 Mixed", "Challenging": "🔴 
 STAR_TONE = {5: "good", 4: "good", 3: "mixed", 2: "bad", 1: "bad"}
 
 
-with tabs[10]:
+with tabs[11]:
     today_iso = datetime.now(ZoneInfo(tz0)).date().isoformat()
     with st.spinner("Building the life reading..."):
         lr = life_for(chart_key(prof), ch, md_list, today_iso)
@@ -1733,7 +1835,7 @@ with tabs[10]:
 
 # ---- Past life ----------------------------------------------------------------
 
-with tabs[11]:
+with tabs[12]:
     pl = pastlife.past_life_report(ch)
     st.subheader(f"Past life report: {ch.name}")
     K, R = ch.planets["Ketu"], ch.planets["Rahu"]
@@ -1781,7 +1883,7 @@ with tabs[11]:
                "for reflection on patterns and lessons, not as fact.")
 
 # ---- About --------------------------------------------------------------------
-with tabs[12]:
+with tabs[13]:
     st.markdown("""
 ### How to read this app
 Every tab starts with a plain-language reading. Turn on **Show technical details** at the bottom of a tab to see
