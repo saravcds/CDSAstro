@@ -1,137 +1,58 @@
 """
-Health watch: three separate layers, kept apart on purpose.
+Health & key periods: a read-only view calculated from the birth details alone. No data entry.
 
-1. Medical risk (main layer). A simple risk level and checkup plan from standard risk factors
-   (age, blood pressure, sugar, cholesterol, kidney function, smoking, known heart disease).
-   It uses common guideline thresholds, not a calculated risk score, and is not a diagnosis.
-2. Astrological watch periods (reminder layer). 6th/8th lord sub-periods, nodes acting for them,
-   Sade Sati peak and Ashtama Shani. Used only as reminders to book a checkup. In our 30-chart backtest
-   (Nov 2026) classical death-timing rules did no better than chance, so these are labelled unvalidated.
-3. Event log (test layer). Real health events are checked against the watch periods and compared with
-   the share of time the periods cover, so the reminder layer can be judged on real outcomes.
+- Now: running dasha chain, Saturn cycle and Jupiter transit, in plain language.
+- Take care: sub-periods of health significators (6th/8th lords, planets in 6/8, nodes acting for them),
+  Sade Sati peak, Ashtama Shani and Kantaka Shani.
+- Supportive: sub-periods of the 1st/5th/9th lords and Jupiter transits over houses 1, 5, 9 and 11.
+
+Traditional timing only. In a 30-chart backtest (Nov 2026) classical health-timing rules did no better
+than chance, so the view frames care periods as reminders, not predictions.
 """
 from __future__ import annotations
-
-from datetime import date, datetime
 
 import astro_core as ac
 
 Y = 365.25
 
-CONDITIONS = {
-    "heart": "Heart disease, past heart attack, angioplasty/bypass, or stroke",
-    "dialysis": "Kidney failure on dialysis, or kidney transplant",
-    "ckd": "Chronic kidney disease (not on dialysis)",
-    "diabetes": "Diabetes",
-    "bp": "High blood pressure (on treatment or diagnosed)",
-    "chol": "High cholesterol (on treatment or diagnosed)",
-    "smoker": "Smokes or chews tobacco",
-    "family": "Parent or sibling had heart disease before 55 (men) or 65 (women)",
-    "lung": "Asthma or COPD",
-    "cancer": "Cancer now or in the past",
-}
-EVENT_TYPES = ["Hospital admission", "New diagnosis", "Surgery", "Major illness", "Accident or injury", "Death"]
-
-TIER_INFO = {
-    "Very high": (3, "bad", "See your doctor every 3 months and keep specialist follow-ups on schedule."),
-    "High": (6, "bad", "See your doctor every 6 months."),
-    "Moderate": (12, "mixed", "Have a full checkup every year."),
-    "Low": (24, "good", "Have a full checkup every 1-2 years."),
+PLANET_PLAIN = {
+    "Sun": "confidence, authority and father; watch heart, eyes and energy",
+    "Moon": "mind, emotions and home; watch sleep, stress and fluids",
+    "Mars": "drive and courage; watch accidents, cuts, BP and anger",
+    "Mercury": "work, learning and communication; watch nerves, skin and anxiety",
+    "Jupiter": "growth, guidance, children and luck; watch weight and liver",
+    "Venus": "comfort, relationships and money; watch sugar, kidneys and hormones",
+    "Saturn": "hard work and responsibility; watch joints, fatigue and chronic issues",
+    "Rahu": "ambition and sudden change; watch confusion, anxiety and unusual problems",
+    "Ketu": "detachment and inner change; watch hidden or hard-to-diagnose issues",
 }
 
-RED_FLAGS = [
-    "Chest pain, pressure or tightness, especially with sweating, breathlessness or pain spreading to the arm, jaw or back",
-    "Face drooping, arm or leg weakness, or slurred speech (possible stroke)",
-    "Sudden severe breathlessness, fainting, or a very fast or irregular heartbeat",
-    "For people on dialysis: missed dialysis with swelling, breathlessness or muscle weakness",
-]
+SATURN_PLAIN = {
+    "Sade Sati - phase 1 (rising)": ("mixed", "Sade Sati starting: rising pressure and expenses"),
+    "Sade Sati - phase 2 (peak)": ("bad", "Sade Sati peak: stress, fatigue and slow results"),
+    "Sade Sati - phase 3 (setting)": ("mixed", "Sade Sati ending: pressure easing"),
+    "Ashtama Shani (8th from Moon)": ("bad", "Ashtama Shani: health, sudden setbacks, drive carefully"),
+    "Kantaka Shani (4th from Moon)": ("mixed", "Kantaka Shani: stress at home, mother's health, vehicles"),
+}
+CARE_SATURN = ("Sade Sati - phase 2 (peak)", "Ashtama Shani (8th from Moon)", "Kantaka Shani (4th from Moon)")
+
+JUP_HOUSE = {1: "health, confidence and fresh starts", 5: "children, studies and good decisions",
+             9: "luck, elders' blessings and protection", 11: "gains, friends and wishes fulfilled"}
+SUPPORT_LORD = {1: "your Ascendant lord (self, health)", 5: "your 5th lord (children, merit)",
+                9: "your 9th lord (luck, protection)"}
+
+CARE_TIPS = ["Get a routine checkup early in the period instead of waiting for symptoms.",
+             "Keep sleep, food and exercise regular; avoid overwork.",
+             "Avoid risky travel, driving when tired, and big financial or legal risks.",
+             "Remedy if you follow tradition: Hanuman Chalisa on Saturdays, Mahamrityunjaya mantra daily."]
 
 
-# --------------------------------------------------------------------------- layer 1: medical risk
-def age_on(ch: ac.Chart, d: date) -> float:
-    b = ch.dt_local.date()
-    return (d - b).days / Y
-
-
-def risk_level(h: dict, age: float, sex: str) -> tuple[str, list[str]]:
-    """Risk tier from common guideline categories. Returns (tier, reasons)."""
-    c = set(h.get("conditions", []))
-    sbp, dbp = h.get("sbp") or 0, h.get("dbp") or 0
-    chol, a1c, egfr, bmi = h.get("chol_mgdl") or 0, h.get("hba1c") or 0, h.get("egfr") or 0, h.get("bmi") or 0
-    very, high, factors = [], [], []
-    if "heart" in c: very.append("known heart disease or stroke")
-    if "dialysis" in c: very.append("kidney failure on dialysis or transplant")
-    if egfr and egfr < 30: very.append(f"kidney function very low (eGFR {egfr:g})")
-    if "diabetes" in c and ({"ckd", "dialysis"} & c or (egfr and egfr < 60)):
-        very.append("diabetes with kidney damage")
-    if "ckd" in c or (egfr and 30 <= egfr < 60): high.append("chronic kidney disease")
-    if "diabetes" in c or a1c >= 6.5: high.append("diabetes" + (f" (HbA1c {a1c:g}%)" if a1c else ""))
-    if sbp >= 180 or dbp >= 110: high.append(f"very high blood pressure ({sbp:g}/{dbp:g})")
-    if chol >= 310: high.append(f"very high cholesterol ({chol:g} mg/dL)")
-    if "bp" in c or sbp >= 140 or dbp >= 90: factors.append("high blood pressure")
-    if "chol" in c or 240 <= chol < 310: factors.append("high cholesterol")
-    if "smoker" in c: factors.append("tobacco use")
-    if "family" in c: factors.append("early heart disease in the family")
-    if bmi >= 25: factors.append(f"BMI {bmi:g} (above the Asian cut-off of 25)")
-    if 5.7 <= a1c < 6.5: factors.append(f"prediabetes (HbA1c {a1c:g}%)")
-    older = age >= (60 if sex == "female" else 50)
-    if older: factors.append(f"age {int(age)}")
-    if very:
-        return "Very high", very + high + factors
-    if high or len(factors) >= 3:
-        return "High", high + factors
-    if factors:
-        return "Moderate", factors
-    return "Low", ["no major risk factors entered"]
-
-
-def checkup_plan(h: dict, age: float, sex: str, tier: str) -> list[tuple[str, str, str]]:
-    """(test, how often, why). Typical intervals; the doctor's plan always comes first."""
-    c = set(h.get("conditions", []))
-    months = TIER_INFO[tier][0]
-    every = {3: "every 3 months", 6: "every 6 months", 12: "every year", 24: "every 1-2 years"}[months]
-    rows = [("Blood pressure", "every visit; at home weekly if high", "the most common treatable heart risk"),
-            ("Fasting sugar or HbA1c", every if "diabetes" not in c else "every 3-6 months", "diabetes control"),
-            ("Lipid profile (cholesterol)", every, "heart and stroke risk"),
-            ("Kidney function (creatinine, eGFR) and urine albumin", every, "kidney damage is silent early on"),
-            ("Complete blood count", every, "anaemia, infection")]
-    if "heart" in c or "dialysis" in c or tier == "Very high":
-        rows.append(("Cardiology review with ECG; echo as advised", "every 3-6 months",
-                     "heart problems are the leading cause of death in people with kidney failure or past heart disease"))
-    if "dialysis" in c:
-        rows.append(("Potassium, haemoglobin, phosphate (with dialysis team)", "as the dialysis team advises, usually monthly",
-                     "high potassium can trigger dangerous heart rhythms"))
-    if "diabetes" in c:
-        rows += [("Eye check (retina)", "every year", "diabetic eye damage"),
-                 ("Foot check", "every visit", "nerve and circulation damage")]
-    if "lung" in c:
-        rows.append(("Lung function review; flu and pneumonia vaccines", "every year", "prevents flare-ups and infections"))
-    if age >= 45:
-        rows.append(("Ask about bowel cancer screening", "from about 45-50, as advised", "age-based screening"))
-    if sex == "female" and age >= 30:
-        rows.append(("Ask about breast and cervical screening", "as advised", "age-based screening"))
-    if "smoker" in c:
-        rows.append(("Help to quit tobacco", "now", "the single biggest change that lowers heart and cancer risk"))
-    return rows
-
-
-def next_due(h: dict, tier: str) -> tuple[str, bool]:
-    last = h.get("last_checkup")
-    if not last:
-        return "No checkup date entered", True
-    d = date.fromisoformat(last)
-    months = TIER_INFO[tier][0]
-    due = date(d.year + (d.month - 1 + months) // 12, (d.month - 1 + months) % 12 + 1, min(d.day, 28))
-    return due.strftime("%d %b %Y"), due <= date.today()
-
-
-# --------------------------------------------------------------------------- layer 2: watch periods
 def _health_lords(ch: ac.Chart) -> dict[str, str]:
-    """planet -> reason it is a health significator (6th lord, 8th lord, placed in 6/8, nodes acting for them)."""
+    """planet -> why it is a health significator."""
     out = {}
     l6, l8 = ch.lord_of_house(6), ch.lord_of_house(8)
     out[l6] = "rules your 6th house (illness)"
-    out.setdefault(l8, "rules your 8th house (sudden events, longevity)")
+    out.setdefault(l8, "rules your 8th house (sudden events)")
     if l8 == l6:
         out[l6] = "rules your 6th and 8th houses"
     for p in ac.PLANETS:
@@ -145,61 +66,65 @@ def _health_lords(ch: ac.Chart) -> dict[str, str]:
     return out
 
 
-def watch_periods(ch: ac.Chart, md_list: list, j0: float, j1: float) -> list[dict]:
+def _support_lords(ch: ac.Chart) -> dict[str, str]:
     hl = _health_lords(ch)
-    rows = []
+    out = {}
+    for h in (1, 5, 9):
+        p = ch.lord_of_house(h)
+        if p not in hl:
+            out[p] = SUPPORT_LORD[h] if p not in out else out[p] + " and " + SUPPORT_LORD[h]
+    return out
+
+
+def _sub_periods(md_list: list, j0: float, j1: float):
     for md in md_list:
         for ad in md.children:
-            if ad.end <= j0 or ad.start >= j1:
-                continue
-            if ad.lord in hl:
-                rows.append(dict(start=ad.start, end=ad.end, kind="Dasha",
-                                 what=f"{md.lord} – {ad.lord} sub-period", why=f"{ad.lord} {hl[ad.lord]}"))
-    sat = []   # join Saturn pieces split by retrograde loops (less than a year apart)
+            if ad.end > j0 and ad.start < j1:
+                yield md, ad
+
+
+def _saturn(ch: ac.Chart, j0: float, j1: float) -> list[dict]:
+    """Saturn cycle pieces in range, with retrograde back-and-forth joined."""
+    out = []
     for x in ac.sade_sati(ch, years_ahead=int((j1 - ch.jd) / Y) + 3):
-        if not ("peak" in x["phase"] or "Ashtama" in x["phase"]):
+        if x["end"] <= j0 or x["start"] >= j1:
             continue
-        what = ("Sade Sati peak (Saturn over your Moon)" if "peak" in x["phase"]
-                else "Ashtama Shani (Saturn 8th from your Moon)")
-        if sat and sat[-1]["what"] == what and x["start"] - sat[-1]["end"] < 365:
-            sat[-1]["end"] = max(sat[-1]["end"], x["end"])
+        if out and out[-1]["phase"] == x["phase"] and x["start"] - out[-1]["end"] < 365:
+            out[-1]["end"] = max(out[-1]["end"], x["end"])
         else:
-            sat.append(dict(start=x["start"], end=x["end"], kind="Saturn", what=what,
-                            why="traditionally a period of strain on health and energy"))
-    rows += [s for s in sat if s["end"] > j0 and s["start"] < j1]
-    rows.sort(key=lambda r: r["start"])
-    return rows
+            out.append(dict(x))
+    return out
 
 
-def coverage(periods: list[dict], j0: float, j1: float) -> float:
-    """Share of [j0, j1] covered by the union of the periods."""
-    iv = sorted((max(p["start"], j0), min(p["end"], j1)) for p in periods if p["end"] > j0 and p["start"] < j1)
-    tot, cur_s, cur_e = 0.0, None, None
-    for s, e in iv:
-        if cur_e is None or s > cur_e:
-            if cur_e is not None:
-                tot += cur_e - cur_s
-            cur_s, cur_e = s, e
-        else:
-            cur_e = max(cur_e, e)
-    if cur_e is not None:
-        tot += cur_e - cur_s
-    return tot / (j1 - j0) if j1 > j0 else 0.0
+def now_summary(ch: ac.Chart, md_list: list, jd: float) -> dict:
+    chain = ac.current_chain(md_list, jd)
+    sat = next((s for s in _saturn(ch, jd, jd + 1) if s["start"] <= jd < s["end"]), None)
+    jsg = ac.sign_of(ac.sidereal_lon(jd, "Jupiter", ch.ayanamsa, ch.node)[0])
+    jh = ch.house_of_sign(jsg)
+    return dict(chain=chain, saturn=sat, jup_house=jh, jup_sign=ac.SIGNS[jsg],
+                jup_good=jh in JUP_HOUSE)
 
 
-# --------------------------------------------------------------------------- layer 3: event check
-def check_events(ch: ac.Chart, md_list: list, events: list[dict], today_jd: float) -> dict:
-    """For each logged event: was it inside a watch period? Compare with the share of adult life covered."""
-    j0 = ch.jd + 18 * Y
-    death = [e for e in events if e["type"] == "Death"]
-    j1 = min([ac.to_jd(datetime.fromisoformat(e["date"] + "T12:00"), ch.tz) for e in death]
-             + [today_jd])
-    periods = watch_periods(ch, md_list, ch.jd, j1 + 1)
-    share = coverage(periods, j0, j1)
-    rows = []
-    for e in events:
-        jd = ac.to_jd(datetime.fromisoformat(e["date"] + "T12:00"), ch.tz)
-        hit = [p for p in periods if p["start"] <= jd < p["end"]]
-        rows.append(dict(date=e["date"], type=e["type"], note=e.get("note", ""), adult=jd >= j0,
-                         inside="Yes" if hit else "No", periods="; ".join(p["what"] for p in hit)))
-    return dict(rows=rows, share=share)
+def care_periods(ch: ac.Chart, md_list: list, j0: float, j1: float) -> list[dict]:
+    hl = _health_lords(ch)
+    rows = [dict(start=ad.start, end=ad.end, what=f"{md.lord} – {ad.lord} sub-period",
+                 why=f"{ad.lord} {hl[ad.lord]}. {PLANET_PLAIN[ad.lord].split('; ')[1].capitalize()}.")
+            for md, ad in _sub_periods(md_list, j0, j1) if ad.lord in hl]
+    for s in _saturn(ch, j0, j1):
+        if s["phase"] in CARE_SATURN:
+            rows.append(dict(start=s["start"], end=s["end"], what=SATURN_PLAIN[s["phase"]][1].split(":")[0],
+                             why=SATURN_PLAIN[s["phase"]][1].split(": ")[1].capitalize() + "."))
+    return sorted(rows, key=lambda r: r["start"])
+
+
+def support_periods(ch: ac.Chart, md_list: list, j0: float, j1: float) -> list[dict]:
+    sl = _support_lords(ch)
+    rows = [dict(start=ad.start, end=ad.end, what=f"{md.lord} – {ad.lord} sub-period",
+                 why=f"{ad.lord} is {sl[ad.lord]}. Good for {PLANET_PLAIN[ad.lord].split('; ')[0]}.")
+            for md, ad in _sub_periods(md_list, j0, j1) if ad.lord in sl]
+    for s, e, sg in ac._scan_segments("Jupiter", ch, j0, j1, step=2):
+        h = ch.house_of_sign(sg)
+        if h in JUP_HOUSE and e - s > 20:
+            rows.append(dict(start=s, end=e, what=f"Jupiter in your {h}{'st' if h == 1 else 'th'} house",
+                             why=f"Protection and support for {JUP_HOUSE[h]}."))
+    return sorted(rows, key=lambda r: r["start"])

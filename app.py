@@ -442,7 +442,7 @@ today_iso0 = datetime.now(ZoneInfo(tz0)).date().isoformat()
 
 tabs = st.tabs(["Birth chart", "Dashas", "Yogas & Jaimini", "Transits & key dates", "Daily",
                 "Muhurta finder", "Compatibility", "Predictions", "Life questions", "Next 90 days",
-                "Ask a question", "Life reading", "Past life", "Health watch", "About"])
+                "Ask a question", "Life reading", "Past life", "Health & key periods", "About"])
 
 # ---- Birth chart ------------------------------------------------------------
 with tabs[0]:
@@ -1886,135 +1886,56 @@ with tabs[12]:
 import healthwatch as HW  # noqa: E402
 
 with tabs[13]:
-    st.subheader(f"Health watch: {ch.name}")
-    st.caption("Three separate layers. 1 is based on medical evidence. 2 is an astrological reminder only. "
-               "3 records real events so you can see whether layer 2 helps. Not a diagnosis: your doctor's advice comes first.")
-    _h = dict(prof.get("health", {}))
-    _sex = prof.get("sex", "") or ""
-    _today = datetime.now(ZoneInfo(tz0)).date()
-    _age = HW.age_on(ch, _today)
+    st.subheader(f"Health & key periods: {ch.name}")
+    st.caption("Calculated from the birth details. Traditional timing to plan around, not a diagnosis: "
+               "your doctor's advice comes first.")
+    _now = HW.now_summary(ch, md_list, now_jd)
+    _ch = _now["chain"]
+    _sat = _now["saturn"]
+    cards([("Running period", " – ".join(p_.lord for p_ in _ch[:2]) if _ch else "-",
+            f"until {fmt(_ch[1].end, tz0)}" if len(_ch) > 1 else "", ""),
+           ("Saturn cycle", HW.SATURN_PLAIN[_sat["phase"]][1].split(":")[0] if _sat else "Clear",
+            f"until {fmt(_sat['end'], tz0)}" if _sat else "no Sade Sati or Saturn pressure",
+            HW.SATURN_PLAIN[_sat["phase"]][0] if _sat else "good"),
+           ("Jupiter now", f"House {_now['jup_house']}", HW.JUP_HOUSE.get(_now["jup_house"], "neutral position"),
+            "good" if _now["jup_good"] else "")])
+    if len(_ch) > 1:
+        st.markdown(f"**Now:** {_ch[1].lord} sub-period: {HW.PLANET_PLAIN[_ch[1].lord]}."
+                    + (f" {HW.SATURN_PLAIN[_sat['phase']][1]}." if _sat else ""))
 
-    with st.expander("Health profile", expanded=not _h):
-        _cond = st.multiselect("Known conditions and risk factors", list(HW.CONDITIONS),
-                               default=_h.get("conditions", []), format_func=lambda k: HW.CONDITIONS[k])
-        st.caption("Latest readings (leave 0 if not known)")
-        _c = st.columns(3)
-        _sbp = _c[0].number_input("BP systolic (top)", 0, 300, int(_h.get("sbp") or 0))
-        _dbp = _c[1].number_input("BP diastolic (bottom)", 0, 200, int(_h.get("dbp") or 0))
-        _chol = _c[2].number_input("Total cholesterol (mg/dL)", 0, 600, int(_h.get("chol_mgdl") or 0))
-        _c = st.columns(3)
-        _a1c = _c[0].number_input("HbA1c (%)", 0.0, 20.0, float(_h.get("hba1c") or 0.0), step=0.1)
-        _egfr = _c[1].number_input("eGFR (kidney)", 0, 150, int(_h.get("egfr") or 0))
-        _bmi = _c[2].number_input("BMI", 0.0, 70.0, float(_h.get("bmi") or 0.0), step=0.1)
-        _has_last = st.checkbox("I know the date of the last full checkup", value=bool(_h.get("last_checkup")))
-        _last = st.date_input("Last full checkup", value=date.fromisoformat(_h["last_checkup"]) if _h.get("last_checkup")
-                              else _today, format="DD/MM/YYYY", disabled=not _has_last)
-        if st.button("Save health profile", type="primary"):
-            prof["health"] = dict(conditions=_cond, sbp=_sbp, dbp=_dbp, chol_mgdl=_chol, hba1c=_a1c, egfr=_egfr,
-                                  bmi=_bmi, last_checkup=_last.isoformat() if _has_last else "",
-                                  updated=_today.isoformat())
-            if persist(f"Health profile for {ch.name}"):
-                st.session_state.flash = f"Saved health profile for {ch.name}."
-            st.rerun()
-
-    _dead = next((e_ for e_ in prof.get("health_events", []) if e_["type"] == "Death"), None)
-    if _dead:
-        st.info(f"{ch.name} died on {date.fromisoformat(_dead['date']):%d %b %Y}. The checkup plan and watch periods are "
-                f"hidden; the event log below still counts toward the scorecard.")
-    # ---- Layer 1: medical risk -------------------------------------------
-    if _dead:
-        pass
-    elif not _h:
-        st.markdown("#### 1. Medical risk and checkup plan")
-        st.info("Fill in the health profile above to get a risk level and checkup plan.")
-    else:
-        st.markdown("#### 1. Medical risk and checkup plan")
-        _tier, _why = HW.risk_level(_h, _age, _sex)
-        _months, _tone, _advice = HW.TIER_INFO[_tier]
-        _due, _overdue = HW.next_due(_h, _tier)
-        cards([("Risk level", _tier, "from standard risk factors", _tone),
-               ("Doctor review", {3: "Every 3 months", 6: "Every 6 months", 12: "Every year",
-                                  24: "Every 1-2 years"}[_months], "", ""),
-               ("Next checkup due", _due, "overdue: book now" if _overdue else "", "bad" if _overdue else "good")])
-        st.markdown(f"**Why:** {', '.join(_why)}. {_advice}")
-        st.dataframe(pd.DataFrame(HW.checkup_plan(_h, _age, _sex, _tier),
-                                  columns=["Check", "How often", "Why"]), hide_index=True, width="stretch")
-        st.caption("Risk level uses common guideline categories (known heart or kidney disease, diabetes, blood pressure, "
-                   "cholesterol, tobacco, family history, BMI, age). It is not a calculated risk score.")
-    if not _dead:
-        st.error("**Go to emergency or call 108 / 112 straight away for:**  \n" +
-                 "  \n".join(f"• {x_}" for x_ in HW.RED_FLAGS))
-
-    # ---- Layer 2: astrological watch periods -----------------------------
-    _wp = [] if _dead else HW.watch_periods(ch, md_list, now_jd, now_jd + 3 * HW.Y)
-    if not _dead:
-        st.markdown("#### 2. Astrological watch periods (next 3 years)")
-        st.caption("Reminder only, not a prediction. In our 30-chart backtest (Nov 2026) classical death-timing rules "
-                   "did no better than chance. Use these periods as fixed times to make sure checkups happen.")
-    if _wp:
-        _act = ("book a doctor review in the first month" if _h and HW.risk_level(_h, _age, _sex)[0] in ("Very high", "High")
-                else "make sure the routine checkup is done")
-        for w_ in _wp:
-            st.markdown(f"🟠 **{fmt(max(w_['start'], now_jd), tz0)} – {fmt(w_['end'], tz0)}: {w_['what']}**  \n"
-                        f"{w_['why'].capitalize()}. Action: {_act}.")
-        st.caption(f"These periods cover {HW.coverage(_wp, now_jd, now_jd + 3 * HW.Y):.0%} of the next 3 years.")
-    elif not _dead:
-        st.markdown("No watch periods in the next 3 years. Keep to the checkup plan above.")
-
-    # ---- Layer 3: event log ---------------------------------------------
-    st.markdown("#### 3. Health event log")
-    st.caption("Record real events (with dates from documents where possible). The app checks whether they fell "
-               "inside watch periods and compares that with the share of time the periods cover.")
-    _ev = list(prof.get("health_events", []))
-    with st.expander("Add an event"):
-        _c = st.columns([1, 1, 2])
-        _ed = _c[0].date_input("Date", value=_today, min_value=date(1900, 1, 1), max_value=_today, format="DD/MM/YYYY")
-        _et = _c[1].selectbox("Type", HW.EVENT_TYPES)
-        _en = _c[2].text_input("Note (e.g. heart attack, dialysis started)")
-        if st.button("Save event"):
-            _ev.append(dict(date=_ed.isoformat(), type=_et, note=_en.strip()))
-            prof["health_events"] = sorted(_ev, key=lambda e: e["date"])
-            if persist(f"Health event for {ch.name}"):
-                st.session_state.flash = f"Saved event for {ch.name}."
-            st.rerun()
-    if _ev:
-        _res = HW.check_events(ch, md_list, _ev, now_jd)
-        st.dataframe(pd.DataFrame(_res["rows"]).rename(columns={
-            "date": "Date", "type": "Type", "note": "Note", "inside": "In a watch period?", "periods": "Which",
-            "adult": "Age 18+"}), hide_index=True, width="stretch")
-        _del = st.selectbox("Delete an event", ["-"] + [f"{e['date']} {e['type']}" for e in _ev])
-        if _del != "-" and st.button("Delete"):
-            prof["health_events"] = [e for e in _ev if f"{e['date']} {e['type']}" != _del]
-            persist(f"Delete health event for {ch.name}")
-            st.rerun()
-        st.markdown(f"Watch periods cover **{_res['share']:.0%}** of {ch.name}'s adult life, so about that share of "
-                    f"events would fall inside them by chance.")
-
-    # Across everyone saved
-    _all_hits, _all_exp, _all_n = 0, 0.0, 0
-    for n_, p_ in profiles.items():
-        evs = [e for e in p_.get("health_events", [])]
-        if not evs:
-            continue
-        c_ = get_chart(p_)
-        r_ = HW.check_events(c_, dashas_for(chart_key(p_), c_, year_len), evs, now_jd)
-        adult = [x for x in r_["rows"] if x["adult"]]
-        _all_n += len(adult)
-        _all_hits += sum(x["inside"] == "Yes" for x in adult)
-        _all_exp += r_["share"] * len(adult)
-    if _all_n:
-        st.markdown("**Scorecard across all saved people (events from age 18)**")
-        cards([("Events logged", str(_all_n), "", ""),
-               ("Inside watch periods", str(_all_hits), "observed", ""),
-               ("Expected by chance", f"{_all_exp:.1f}", "from time covered", ""),
-               ("Lift", f"{_all_hits / _all_exp:.2f}" if _all_exp else "-", "1.0 = no better than chance",
-                "good" if _all_exp and _all_hits / _all_exp >= 1.5 and _all_n >= 20 else "")])
-        st.caption("Judge only after about 20 or more events. A lift near 1.0 means the periods add nothing.")
+    _j1 = now_jd + 3 * HW.Y
+    _care = HW.care_periods(ch, md_list, now_jd, _j1)
+    _good = HW.support_periods(ch, md_list, now_jd, _j1)
+    _c1, _c2 = st.columns(2)
+    with _c1:
+        st.markdown("#### 🟠 Take care (next 3 years)")
+        for w_ in _care:
+            st.markdown(f"**{fmt(max(w_['start'], now_jd), tz0)} – {fmt(w_['end'], tz0)}**  \n"
+                        f"{w_['what']}. {w_['why']}")
+        if not _care:
+            st.markdown("No sensitive periods in the next 3 years.")
+    with _c2:
+        st.markdown("#### 🟢 Supportive (next 3 years)")
+        for w_ in _good:
+            st.markdown(f"**{fmt(max(w_['start'], now_jd), tz0)} – {fmt(w_['end'], tz0)}**  \n"
+                        f"{w_['what']}. {w_['why']}")
+        if not _good:
+            st.markdown("No especially supportive periods flagged in the next 3 years.")
+    if _care:
+        st.markdown("**In a take-care period:**\n" + "\n".join(f"- {t_}" for t_ in HW.CARE_TIPS))
+    st.caption("Reminders, not predictions: in a 30-chart backtest (Nov 2026) classical health-timing rules did no "
+               "better than chance. For chest pain, stroke signs or sudden breathlessness, call 108 / 112 at once.")
 
     if tech("health"):
-        st.markdown("**Health significators used for watch periods**")
+        st.markdown("**Health significators (take-care sub-periods)**")
         st.markdown("\n".join(f"- {p_}: {w_}" for p_, w_ in HW._health_lords(ch).items()))
-        st.markdown("Watch periods = antardashas of these planets, plus Sade Sati peak and Ashtama Shani.")
+        st.markdown("**Supportive lords**")
+        st.markdown("\n".join(f"- {p_}: {w_}" for p_, w_ in HW._support_lords(ch).items()) or "- none separate")
+        st.markdown("Saturn: Sade Sati peak, Ashtama Shani and Kantaka Shani are flagged. Jupiter: transits over "
+                    "houses 1, 5, 9 and 11 from the Ascendant (stays under 20 days are ignored).")
+        if _ch:
+            st.markdown("**Running chain:** " + " → ".join(f"{p_.lord} ({fmt(p_.start, tz0)} – {fmt(p_.end, tz0)})"
+                                                          for p_ in _ch))
 
 with tabs[14]:
     st.markdown("""
@@ -2047,13 +1968,12 @@ Uses Ketu (past-life skills), Rahu (this life's direction), the Jaimini Atmakara
 Devata (12th from Karakamsa), the 5th and 9th houses (past merit), Saturn and retrograde planets (karmic work),
 classical karmic-debt patterns (Rinas) and the 12th house. Symbolic and traditional; not verifiable.
 
-### Health watch
-Three separate layers. (1) A medical risk level and checkup plan from standard risk factors, using common
-guideline categories (not a calculated score, not a diagnosis). (2) Astrological watch periods: antardashas of the
-6th and 8th lords, planets in the 6th or 8th, nodes acting for them, Sade Sati peak and Ashtama Shani. These are
-reminders only: in a 30-chart backtest (Nov 2026) classical death-timing rules did no better than chance.
-(3) An event log that checks real health events against the watch periods and compares the hits with chance.
-Health details are saved with the person's profile in the same private storage.
+### Health & key periods
+Calculated from the birth details, with nothing to fill in. Shows the running dasha, Saturn cycle and Jupiter
+position, then the next 3 years split into take-care periods (sub-periods of the 6th and 8th lords, planets in the
+6th or 8th, nodes acting for them, Sade Sati peak, Ashtama Shani, Kantaka Shani) and supportive periods (sub-periods
+of the 1st, 5th and 9th lords; Jupiter over houses 1, 5, 9 and 11). Reminders only: in a 30-chart backtest
+(Nov 2026) classical health-timing rules did no better than chance.
 
 ### Limits
 - No software can give perfect predictions. Interpretations here are rule-based summaries of traditional
