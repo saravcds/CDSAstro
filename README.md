@@ -16,6 +16,8 @@ A password-protected Streamlit app for Vedic astrology calculations, built on th
 - **Predictions**: one-click Day, Week, Month and Year predictions. Rule-based (no external AI): Tara Bala,
   Chandra Bala, tithi, Moon's house, slow-planet transits from both Moon and Ascendant, Saturn cycles and the
   running dasha, with ratings, best and difficult days or months, outlook by life area, and key dates.
+- **Health watch**: medical risk level and checkup plan, astrological watch periods (reminders only),
+  and a health event log that scores the watch periods against real events
 - **Password protection** with a lock-out after repeated failures
 
 ## Secrets
